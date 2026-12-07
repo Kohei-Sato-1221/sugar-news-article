@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>インドネシアニュース</title>
-<link rel="alternate" type="application/rss+xml" title="インドネシアニュース" href="https://opvhclbdoklpwmnjbifa.supabase.co/functions/v1/news-feed">
 <style>
   :root {
     --bg: #f6f7f9; --card: #ffffff; --text: #1f2328; --muted: #656d76;
@@ -36,17 +35,42 @@
   .list a:last-child { border-bottom: none; }
   .note { color: var(--muted); font-size: 12px; margin-top: 24px; }
   main > p > a { color: var(--accent); }
+  header .rss { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--accent); }
 </style>
 </head>
 <body>
-<header><div class="in">🇮🇩 <a href="./">インドネシアニュース</a></div></header>
+<header><div class="in"><span id="icon">🇮🇩</span> <a id="home" href="./">インドネシアニュース</a><a id="rss" class="rss" href="#">RSS</a></div></header>
 <main id="app"><p class="meta">読み込み中…</p></main>
 <script>
   const SUPABASE_URL = "https://opvhclbdoklpwmnjbifa.supabase.co";
   // 公開してよい publishable key（読み取りだけ。書き込みは RLS で拒否される）
   const SUPABASE_KEY = "sb_publishable_GBbPpYlad1tbk6AjbsmhwA_Lw50jV0N";
   const LANG = { id: "インドネシア語", en: "英語", ja: "日本語" };
+  // ニュースの種類。Edge Function の topics.ts と合わせる。?topic= を省くと indonesia
+  const TOPICS = {
+    indonesia: { label: "インドネシアニュース", icon: "🇮🇩", whyLabel: "なぜ関係あるか" },
+    crypto: { label: "暗号資産ニュース", icon: "₿", whyLabel: "なぜ注目か" },
+  };
+  const DEFAULT_TOPIC = "indonesia";
+  const FEED_URL = `${SUPABASE_URL}/functions/v1/news-feed`;
   const app = document.getElementById("app");
+
+  const listHref = (t) => (t === DEFAULT_TOPIC ? "./" : `./?topic=${t}`);
+  // 見出し・RSS のリンク・自動検出用の link を、表示している種類に合わせる
+  function setTopic(t) {
+    const topic = TOPICS[t];
+    document.title = topic.label;
+    document.getElementById("icon").textContent = topic.icon;
+    const home = document.getElementById("home");
+    home.textContent = topic.label;
+    home.href = listHref(t);
+    const feed = t === DEFAULT_TOPIC ? FEED_URL : `${FEED_URL}?topic=${t}`;
+    document.getElementById("rss").href = feed;
+    const link = document.createElement("link");
+    Object.assign(link, { rel: "alternate", type: "application/rss+xml", title: topic.label, href: feed });
+    document.head.appendChild(link);
+    return topic;
+  }
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const safeUrl = (u) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : "#"; } catch { return "#"; } };
@@ -60,7 +84,9 @@
   }
 
   function renderArticle(a) {
-    document.title = `${a.title_ja} | インドネシアニュース`;
+    const t = TOPICS[a.topic] ? a.topic : DEFAULT_TOPIC;
+    const topic = setTopic(t);
+    document.title = `${a.title_ja} | ${topic.label}`;
     const points = (a.key_points || []).map((p) => `<li>${esc(p)}</li>`).join("");
     app.innerHTML = `
       <article class="card">
@@ -72,14 +98,14 @@
         <h1>${esc(a.title_ja)}</h1>
         <p>${esc(a.summary_ja).replace(/\n/g, "<br>")}</p>
         ${points ? `<h2>ポイント</h2><ul>${points}</ul>` : ""}
-        ${a.why_it_matters ? `<h2>なぜ関係あるか</h2><p class="why">${esc(a.why_it_matters)}</p>` : ""}
+        ${a.why_it_matters ? `<h2>${topic.whyLabel}</h2><p class="why">${esc(a.why_it_matters)}</p>` : ""}
         <h2>元記事</h2>
         <p class="source"><a href="${safeUrl(a.source_url)}" target="_blank" rel="noopener noreferrer">${esc(a.original_title || a.source_url)}</a></p>
         ${a.original_language && a.original_language !== "ja" ? `<p><a class="btn" href="${translateUrl(a.source_url)}" target="_blank" rel="noopener noreferrer">全文を日本語で読む（Google 翻訳）</a></p>` : ""}
         <p class="orig">${a.original_language ? `原文: ${LANG[a.original_language] || esc(a.original_language)}` : ""}</p>
         <p class="note">この要約は AI が元記事をもとに日本語で作成したものです。正確な内容は元記事を確認してください。全文の翻訳は Google 翻訳によるものです。</p>
       </article>
-      <p><a href="./">← 最近のニュース一覧</a></p>`;
+      <p><a href="${listHref(t)}">← 最近のニュース一覧</a></p>`;
   }
 
   function renderList(rows) {
@@ -102,7 +128,10 @@
         const rows = await query(`news_articles?id=eq.${id}&select=*`);
         rows.length ? renderArticle(rows[0]) : (app.innerHTML = `<div class="card">記事が見つかりません。</div>`);
       } else {
-        renderList(await query("news_articles?select=id,digest_date,rank,title_ja,category&order=digest_date.desc,rank.asc&limit=100"));
+        const t = new URLSearchParams(location.search).get("topic");
+        const key = TOPICS[t] ? t : DEFAULT_TOPIC;
+        setTopic(key);
+        renderList(await query(`news_articles?topic=eq.${key}&select=id,digest_date,rank,title_ja,category&order=digest_date.desc,rank.asc&limit=100`));
       }
     } catch (e) {
       app.innerHTML = `<div class="card">${esc(e.message)}</div>`;
